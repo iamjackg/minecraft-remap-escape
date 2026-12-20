@@ -18,7 +18,7 @@ This happens because Minecraft uses [GLFW](https://www.glfw.org/), which reads *
 
 ## The solution
 
-This Java agent patches Minecraft's copy of GLFW at load time using the [Java Instrumentation API](https://docs.oracle.com/en/java/javase/25/docs/api/java.instrument/java/lang/instrument/Instrumentation.html) and the `java.lang.classfile` API (Java 22+). It wraps `glfwSetKeyCallback` so that any key event with keycode `GLFW_KEY_CAPS_LOCK` (280) is reported to Minecraft as `GLFW_KEY_ESCAPE` (256), and vice versa. No GLFW source modification, no native code, no mod loader.
+This Java agent patches Minecraft's copy of GLFW at load time using the [Java Instrumentation API](https://docs.oracle.com/en/java/javase/25/docs/api/java.instrument/java/lang/instrument/Instrumentation.html) and the `java.lang.classfile` API (Java 24+). It wraps `glfwSetKeyCallback` so that any key event with keycode `GLFW_KEY_CAPS_LOCK` (280) is reported to Minecraft as `GLFW_KEY_ESCAPE` (256), and vice versa. No GLFW source modification, no native code, no mod loader.
 
 ## Requirements
 
@@ -37,11 +37,7 @@ chmod +x build.sh
 
 This produces `keyremap-agent.jar` in the project directory.
 
-If your `~/.minecraft` is in a non-standard location, pass the LWJGL jars directly:
-
-```sh
-./build.sh /path/to/lwjgl-glfw-3.x.x.jar /path/to/lwjgl-3.x.x.jar
-```
+`build.sh` takes no arguments and needs no LWJGL jars (it compiles against small stubs in `src-stubs/`). It uses Minecraft's bundled JDK if it is Java 24+, otherwise a system JDK 24+.
 
 ## Usage
 
@@ -79,8 +75,24 @@ In your instance settings, go to **Settings → Java → JVM arguments** and add
 
 ## How it works
 
-The agent uses the `java.lang.classfile` API (introduced in Java 22 as a preview, stable in Java 24) to rewrite the bytecode of `org.lwjgl.glfw.GLFW` the moment Minecraft loads it. Specifically, it injects a call at the top of `glfwSetKeyCallback` that wraps the supplied callback in a lambda which swaps the CapsLock and Escape keycodes before forwarding events. The rest of GLFW is untouched.
+The agent uses the `java.lang.classfile` API (preview in Java 22-23, stable in Java 24) to rewrite the bytecode of `org.lwjgl.glfw.GLFW` the moment Minecraft loads it. Specifically, it injects a call at the top of `glfwSetKeyCallback` that wraps the supplied callback in a lambda which swaps the CapsLock and Escape keycodes before forwarding events. The rest of GLFW is untouched.
 
 ## License
 
 MIT — see [LICENSE](LICENSE).
+
+
+## Minecraft 26.3+ (SDL3)
+
+Minecraft 26.3 replaced GLFW with SDL3. SDL3 reports the *physical* key as the
+event's `scancode`; an xkb/desktop remap only changes the `keycode`, so the
+swap never reached the game. The agent now patches LWJGL's `org.lwjgl.sdl`
+event functions (`nSDL_PollEvent`, `nSDL_WaitEvent`, `nSDL_WaitEventTimeout`,
+`nSDL_PeepEvents`) and swaps scancodes 57 (CapsLock) and 41 (Escape) in key
+events.
+
+- One jar supports both: SDL3 (Minecraft 26.3+) and GLFW (<= 26.2). `./build.sh` needs
+  only a Java 24+ JDK; no LWJGL jars.
+- Optional agent argument: `-javaagent:keyremap-agent.jar=debug` logs the first swaps.
+- On startup the log should show `[KeyRemapAgent] Patched org.lwjgl.sdl.SDLEvents.nSDL_...`
+  lines. If none appear, the LWJGL class/method names differ in your build.
